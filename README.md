@@ -1,9 +1,10 @@
 # rdp-mcp
 
 An MCP server that lets Claude Code (or any MCP client) see and drive a Remote
-Desktop (RDP) session on Linux, in a window you can watch and take over.
+Desktop session on Linux, in a window you can watch and take over. RDP for
+Windows and Linux hosts, VNC for Macs and anything else.
 
-Computer use for Windows boxes, from a Linux desktop:
+Computer use for your other machines, from a Linux desktop:
 
 - **You see everything.** Each session is a real FreeRDP client in a window on
   your desktop. The pointer glides to where the model clicks.
@@ -14,6 +15,8 @@ Computer use for Windows boxes, from a Linux desktop:
 - **Passwords stay out of the model.** A profile names an env var, or a
   password box opens on your desktop at connect time. The password goes to
   FreeRDP on stdin: never a tool argument, never in the process list.
+- **Clipboard.** Text copied on your desktop pastes in the session and back
+  (RDP hosts; macOS Screen Sharing does not accept a VNC clipboard).
 - **HiDPI and resizing.** The window opens at your desktop scale, stays sharp,
   and the remote desktop follows when you resize it. The model works in
   screenshot pixels either way.
@@ -35,13 +38,14 @@ never captures your real desktop and never steals your pointer.
 ## Install
 
 Needs: `xfreerdp` (FreeRDP 3), `Xephyr`, `xauth`, `mcookie`, `zenity`, and
-[uv](https://docs.astral.sh/uv/).
+[uv](https://docs.astral.sh/uv/). Optional: `remote-viewer` for VNC hosts,
+`xclip` for the clipboard bridge.
 
 ```sh
 # Fedora
-sudo dnf install freerdp xorg-x11-server-Xephyr xorg-x11-xauth zenity
+sudo dnf install freerdp xorg-x11-server-Xephyr xorg-x11-xauth zenity virt-viewer xclip
 # Debian / Ubuntu
-sudo apt install freerdp3-x11 xserver-xephyr xauth zenity
+sudo apt install freerdp3-x11 xserver-xephyr xauth zenity virt-viewer xclip
 
 git clone https://github.com/omeyz/rdp-mcp && cd rdp-mcp && uv sync
 claude mcp add --scope user rdp -- "$PWD/.venv/bin/python" "$PWD/server.py"
@@ -62,6 +66,19 @@ domain = "CORP"
 
 Then ask: *"connect to db01 and open Event Viewer"*. Partial names match.
 
+### Macs (VNC)
+
+```toml
+[macbook]
+protocol = "vnc"
+host = "macbook.local"
+```
+
+On the Mac: System Settings → General → Sharing → turn on Screen Sharing. If
+Remote Management is on instead, open its (i) → Options… and tick **Observe**
+and **Control** for your user, or sign-in is refused. Sign in with your Mac
+account name and password. `cmd` is the Command key in `rdp_key`.
+
 ## Tools
 
 | Tool | What it does |
@@ -80,7 +97,8 @@ Every action returns a fresh screenshot once the screen settles.
 ## Limits
 
 - `rdp_type` types as a US keyboard: US-keyboard characters only.
-- The clipboard is shared between FreeRDP and the session window, not your desktop.
+- The clipboard bridge is text only, and does not reach Macs.
+- VNC sessions are scaled to the window, so text is a little soft.
 - Certificates are trust-on-first-use by default (`cert = "tofu"`).
 - State and logs live in `~/.local/state/rdp-mcp/`.
 

@@ -368,17 +368,55 @@ def _desktop_scale() -> float:
     return 1.0
 
 
-def follow(number: int) -> None:
-    """Run beside a session: keep the FreeRDP window the size of the session window as the person resizes it."""
+def _clip_read(env: dict) -> str | None:
+    try:
+        r = subprocess.run(["xclip", "-o", "-selection", "clipboard", "-t", "UTF8_STRING"],
+                           env=env, capture_output=True, timeout=1.5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0 or not r.stdout or len(r.stdout) > 1_000_000:
+        return None
+    return r.stdout.decode("utf-8", "replace")
+
+
+def _clip_write(env: dict, text: str) -> None:
+    try:
+        subprocess.run(["xclip", "-i", "-selection", "clipboard"], env=env, input=text.encode(),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def follow(number: int, clipboard: bool = True) -> None:
+    """Run beside a session: keep the client window the size of the session window as the
+    person resizes it, and copy clipboard text both ways between the desktop and the session."""
     d = _open_display(number)
     root = d.screen().root
+    host_env = dict(os.environ)
+    nested_env = {**os.environ, "DISPLAY": f":{number}", "XAUTHORITY": str(XAUTH_FILE)}
+    clipboard = clipboard and shutil.which("xclip") is not None and bool(os.environ.get("DISPLAY"))
+    last, tick = None, 0
     while True:
         geo = root.get_geometry()
         for win in root.query_tree().children:
+            attrs = win.get_attributes()
+            if attrs.override_redirect or attrs.map_state != X.IsViewable or win.get_wm_transient_for():
+                continue  # menus, tooltips and dialogs keep their own size
             w = win.get_geometry()
             if (w.x, w.y, w.width, w.height) != (0, 0, geo.width, geo.height):
                 win.configure(x=0, y=0, width=geo.width, height=geo.height)
         d.sync()
+        tick += 1
+        if clipboard and tick % 3 == 0:
+            inside = _clip_read(nested_env)
+            if inside is not None and inside != last:
+                _clip_write(host_env, inside)
+                last = inside
+            else:
+                outside = _clip_read(host_env)
+                if outside is not None and outside != last:
+                    _clip_write(nested_env, outside)
+                    last = outside
         time.sleep(0.3)
 
 
@@ -455,30 +493,53 @@ async def rdp_connect(profile: str, width: int = 1280, height: int = 800) -> lis
         _stop(xephyr.pid)
         raise ToolError(f"the session window (Xephyr) did not start; see {STATE_DIR / (profile + '.xephyr.log')}")
 
-    args = [f"/v:{p['host']}:{int(p.get('port', 3389))}", f"/size:{width}x{height}", f"/cert:{p.get('cert', 'tofu')}",
-            "-decorations", "-grab-keyboard", "/log-level:WARN", "/dynamic-resolution"]
-    if scale > 1:
-        args.append(f"/scale-desktop:{round(scale * 100)}")
-    if user:
-        args.append(f"/u:{user}")
-    if p.get("domain"):
-        args.append(f"/d:{p['domain']}")
-    if password is not None:
-        args.append(f"/p:{password}")
-    args += [str(a) for a in p.get("extra_args", [])]
+    protocol = str(p.get("protocol", "rdp")).lower()
+    client_env = {**os.environ, "DISPLAY": f":{number}", "XAUTHORITY": str(XAUTH_FILE)}
+    if protocol == "vnc":
+        # remote-viewer scales the remote screen to the window and can sign in to macOS Screen Sharing
+        viewer = shutil.which("remote-viewer")
+        if viewer is None:
+            _stop(xephyr.pid)
+            raise ToolError("VNC profiles need remote-viewer (package virt-viewer)")
+        lines = ["[virt-viewer]", "type=vnc", f"host={p['host']}", f"port={int(p.get('port', 5900))}"]
+        if user:
+            lines.append("username=" + user.replace("\\", "\\\\"))
+        if password is not None:
+            lines.append("password=" + password.replace("\\", "\\\\"))  # key files treat backslash as an escape
+        command = [viewer, "--kiosk", "--kiosk-quit=on-disconnect", "-"]
+        feed = "\n".join(lines) + "\n"
+        client_env.pop("WAYLAND_DISPLAY", None)
+        client_env["GDK_BACKEND"] = "x11"
+        client_env["GDK_SCALE"] = "1"
+    elif protocol == "rdp":
+        args = [f"/v:{p['host']}:{int(p.get('port', 3389))}", f"/size:{width}x{height}", f"/cert:{p.get('cert', 'tofu')}",
+                "-decorations", "-grab-keyboard", "/log-level:WARN", "/dynamic-resolution"]
+        if scale > 1:
+            args.append(f"/scale-desktop:{round(scale * 100)}")
+        if user:
+            args.append(f"/u:{user}")
+        if p.get("domain"):
+            args.append(f"/d:{p['domain']}")
+        if password is not None:
+            args.append(f"/p:{password}")
+        args += [str(a) for a in p.get("extra_args", [])]
+        command = [FREERDP, "/args-from:stdin"]
+        feed = "\n".join(args) + "\n"
+    else:
+        _stop(xephyr.pid)
+        raise ToolError(f"profile {profile}: protocol must be rdp or vnc, not {protocol!r}")
 
     log_path = STATE_DIR / f"{profile}.freerdp.log"
     freerdp_log = log_path.open("wb")
     freerdp = subprocess.Popen(
-        [FREERDP, "/args-from:stdin"],
-        env={**os.environ, "DISPLAY": f":{number}", "XAUTHORITY": str(XAUTH_FILE)},
+        command, env=client_env,
         stdin=subprocess.PIPE, stdout=freerdp_log, stderr=freerdp_log, start_new_session=True,
     )
-    freerdp.stdin.write(("\n".join(args) + "\n").encode())
+    freerdp.stdin.write(feed.encode())
     freerdp.stdin.close()
 
     info = {"display": number, "xephyr_pid": xephyr.pid, "freerdp_pid": freerdp.pid,
-            "width": width, "height": height, "scale": scale, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            "width": width, "height": height, "scale": scale, "protocol": protocol, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     d = _open_display(number)
     root = d.screen().root
     deadline = time.monotonic() + int(p.get("timeout", 30))
@@ -497,7 +558,7 @@ async def rdp_connect(profile: str, width: int = 1280, height: int = 800) -> lis
         raise ToolError(f"could not connect to {profile}.\n{_log_tail(profile)}")
 
     follower = subprocess.Popen(
-        [sys.executable, __file__, "--follow", str(number)],
+        [sys.executable, __file__, "--follow", str(number)] + ([] if p.get("clipboard", True) else ["--no-clipboard"]),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
     )
     info["follow_pid"] = follower.pid
@@ -669,9 +730,9 @@ def rdp_disconnect(session: str | None = None) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) == 3 and sys.argv[1] == "--follow":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--follow":
         try:
-            follow(int(sys.argv[2]))
+            follow(int(sys.argv[2]), clipboard="--no-clipboard" not in sys.argv)
         except Exception:
             return  # the session window is gone
     else:

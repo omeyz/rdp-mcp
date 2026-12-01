@@ -3,7 +3,8 @@
 
 [example]
 host = "10.0.0.25"            # IP or DNS name
-port = 3389                   # optional
+port = 3389                   # optional (5900 for vnc)
+# protocol = "vnc"            # default is "rdp"; use "vnc" for Macs
 user = "Administrator"        # optional: asked for on the desktop when missing
 domain = "CORP"               # optional
 
@@ -16,5 +17,6 @@ cert = "tofu"                 # tofu = trust the certificate on first use, refus
 width = 1280                  # optional window size, in the pixels the model sees
 height = 800
 # scale = 2                   # optional HiDPI scale; default is read from the desktop (Xft.dpi)
+# clipboard = false           # optional: do not bridge the clipboard for this machine
 # prompt = false              # optional: never open the password box for this machine
 # extra_args = ["/gateway:g:rdgw.example.com"]   # any other xfreerdp options
