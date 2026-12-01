@@ -1,0 +1,15 @@
+[project]
+name = "rdp-mcp"
+version = "0.1.0"
+description = "MCP server: Claude Code drives an RDP session in a window you can watch and take over"
+authors = [{ name = "omeyz" }]
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp[cli]>=2.3.0",
+    "pillow>=13.0.0",
+    "python-xlib>=0.33",
+]
+
+[tool.uv]
+package = false

@@ -1,0 +1,20 @@
+# Copy to ~/.config/rdp-mcp/hosts.toml. One [name] block per machine.
+# The model connects with rdp_connect("name"); partial names match.
+
+[example]
+host = "10.0.0.25"            # IP or DNS name
+port = 3389                   # optional
+user = "Administrator"        # optional: asked for on the desktop when missing
+domain = "CORP"               # optional
+
+# Password: leave these two out and a password box opens on your desktop at
+# connect time. Or name a variable (never the password itself):
+# password_env = "EXAMPLE_RDP_PASSWORD"
+# env_file = "~/.config/rdp-mcp/.env"   # where that variable lives (the environment is checked first)
+
+cert = "tofu"                 # tofu = trust the certificate on first use, refuse if it changes; "ignore" = never check
+width = 1280                  # optional window size, in the pixels the model sees
+height = 800
+# scale = 2                   # optional HiDPI scale; default is read from the desktop (Xft.dpi)
+# prompt = false              # optional: never open the password box for this machine
+# extra_args = ["/gateway:g:rdgw.example.com"]   # any other xfreerdp options
